@@ -1,0 +1,50 @@
+name: FORGE upstream monitor
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: forge-upstream-monitor
+  cancel-in-progress: false
+jobs:
+  monitor:
+    if: github.repository == 'xXJoshyDevXx/FORGE-GameServer'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect upstream changes and open a deduplicated review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/PongooDev/CoreV2.git main
+          upstream=$(git rev-parse FETCH_HEAD)
+          if git merge-base --is-ancestor "$upstream" HEAD; then
+            echo "Already integrated"
+            exit 0
+          fi
+          base=$(git merge-base HEAD "$upstream")
+          title="Upstream CoreV2 review: $upstream"
+          existing=$(gh issue list --state all --search "$upstream in:title" --json title --jq '.[].title')
+          if grep -Fxq "$title" <<< "$existing"; then exit 0; fi
+          {
+            echo "Review upstream changes before adapting them to FORGE."
+            echo "Upstream commit: $upstream"
+            echo "Common ancestor: $base"
+            echo "Preserve FORGE configuration, automation, branding and licence notices."
+            echo "Require Windows compilation and in-game compatibility checks before release."
+            echo 'Changed files:'
+            echo '~~~'
+            git diff --stat "$base" "$upstream" | head -c 16000
+            echo
+            echo '~~~'
+            echo "Compare: https://github.com/PongooDev/CoreV2/compare/$base...$upstream"
+          } > "$RUNNER_TEMP/upstream-review.md"
+          gh issue create --title "$title" --body-file "$RUNNER_TEMP/upstream-review.md"
