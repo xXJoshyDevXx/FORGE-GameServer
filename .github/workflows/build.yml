@@ -35,7 +35,7 @@ jobs:
           msbuild Core.sln /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64
 
       - name: Publish release
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
