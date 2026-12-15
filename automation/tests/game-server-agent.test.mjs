@@ -6,6 +6,7 @@ test('native C++ files are editable but workflows and secrets are not', () => {
   assert.equal(mayEdit('FortniteGame/Source/FortniteGame/Private/Athena/AI/CoreAthenaBotManager.cpp'), true);
   assert.equal(mayEdit('Core/Private/Configuration.cpp'), true);
   assert.equal(mayEdit('Server/Boot.cpp'), true);
+  assert.equal(mayEdit('Client/Boot.cpp'), false);
   assert.equal(mayEdit('.github/workflows/build.yml'), false);
   assert.equal(mayEdit('automation/game-server-agent.mjs'), false);
   assert.equal(mayEdit('Core/Private/secrets.cpp'), false);
