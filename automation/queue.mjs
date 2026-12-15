@@ -30,8 +30,13 @@ function runs(workflow, query = '') {
 function setLabel(item, name, present) {
   const has = item.labels?.some(l => l.name === name);
   if (has === present) return;
-  if (present) api('issues/' + item.number + '/labels', '-X', 'POST', '-f', 'labels[]=' + name);
-  else api('issues/' + item.number + '/labels/' + encodeURIComponent(name), '-X', 'DELETE');
+  try {
+    if (present) api('issues/' + item.number + '/labels', '-X', 'POST', '-f', 'labels[]=' + name);
+    else api('issues/' + item.number + '/labels/' + encodeURIComponent(name), '-X', 'DELETE');
+  } catch (error) {
+    if (!/HTTP 403|HTTP 404|Resource not accessible by integration/i.test(String(error.stderr || error.message))) throw error;
+    note('Could not update label ' + name + ' on #' + item.number + '; retaining work in the open backlog instead.');
+  }
 }
 function note(message) {
   console.log(message);
@@ -76,7 +81,9 @@ function main() {
     gh('label', 'create', name, '--repo', repo, '--color', color, '--description', desc, '--force');
   }
 
-  const open = all('issues?state=open&per_page=100');
+  const issuesEnabled = JSON.parse(gh('api', 'repos/' + repo)).has_issues;
+  if (!issuesEnabled) note('Issue tracker is disabled. Open pull requests and build failures remain visible; automatic issue intake requires an enabled tracker.');
+  const open = issuesEnabled ? all('issues?state=open&per_page=100') : [];
   const issues = open.filter(issueAllowed);
   for (const issue of issues) setLabel(issue, label, true);
   for (const issue of open.filter(i => !i.pull_request && i.labels.some(l => l.name === 'ai-off'))) {
@@ -103,7 +110,10 @@ function main() {
     return;
   }
   if (retryAllowed(latestMain)) { retryRun(latestMain); return; }
-  if (failed(latestMain) && latestMain.run_attempt >= 3) {
+  if (failed(latestMain) && latestMain.run_attempt >= 3 && !issuesEnabled) {
+    note('Current main build needs a code repair after three attempts, but issue tracking is disabled. Record this in the private project backlog: ' + latestMain.html_url);
+  }
+  if (failed(latestMain) && latestMain.run_attempt >= 3 && issuesEnabled) {
     const title = 'FORGE CI repair: ' + mainSha.slice(0, 12);
     const existing = all('issues?state=all&per_page=100').find(i => !i.pull_request && i.title === title && i.body?.startsWith(repair));
     if (!existing) {
