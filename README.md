@@ -1,30 +1,27 @@
-<h1>
-  <img src="https://github.com/user-attachments/assets/28d73a41-1c02-4343-8365-3a19d0771d48" width="50" height="50" align="absmiddle" />
-  &nbsp;Core V2
-</h1>
+# FORGE GameServer
 
-**Core V2** is a community made Fortnite gameserver focused on recreating original behavior as accurately as possible, starting from the earliest x64 Fortnite builds and moving forward one build at a time. It is a full rewrite of [Core](https://github.com/PongooDev/Core), built to be more accurate and more maintainable across many builds.
+**FORGE GameServer** is the native Fortnite server component of FORGE, derived from [CoreV2](https://github.com/PongooDev/CoreV2). It provides server-side map loading, matchmaking integration and gameplay systems. Game files are not included. The FORGE launcher and backend are maintained separately.
 
-Core runs inside Fortnite to provide server-side systems to load maps, accept players, run matches, and support gameplay. This repository does NOT include Fortnite game files or a launcher. The backend is a separate project: [Core-Backend](https://github.com/PongooDev/Core-Backend).
-
-> Core is an independent community project. It is not affiliated with, endorsed by, or supported by Epic Games.
+> FORGE is an independent community project. It is not affiliated with, endorsed by, or supported by Epic Games.
 
 **Please refer to the [Contributing](#contributing) section before posting an issue, Thank you!**
 
-[Join the Core Discord](https://discord.gg/auzEaKs7AS) · [Report an issue](https://github.com/PongooDev/CoreV2/issues)
+[Report a FORGE GameServer issue](https://github.com/xXJoshyDevXx/FORGE-GameServer/issues)
 
-## 📥[Download](https://github.com/PongooDev/CoreV2/releases)📥
+## [Download FORGE GameServer](https://github.com/xXJoshyDevXx/FORGE-GameServer/releases)
 
 Looking for the original Core? Core V1 is still available at [PongooDev/Core](https://github.com/PongooDev/Core).
 
-## Version support
+## Inherited upstream version support
+
+These are upstream support claims, not independent FORGE gameplay verification.
 
 | Status | Fortnite versions |
 | --- | --- |
 | Full support ✅ | 1.1 – 12.40 |
 | In development 🚧 | 12.41 |
 
-Core moves forward one build at a time and skips builds nobody has a copy of, so full support is always one range: every build from the first version to the last one listed. Fortnite 3.4, 4.3 and 12.20 are not supported: nobody has a copy of them, so the range skips them.
+Upstream CoreV2 moves forward one build at a time and skips builds nobody has a copy of, so full support is always one range: every build from the first version to the last one listed. Fortnite 3.4, 4.3 and 12.20 are not supported: nobody has a copy of them, so the range skips them.
 
 <details>
 <summary>Every build by changelist</summary>
@@ -158,9 +155,9 @@ Core moves forward one build at a time and skips builds nobody has a copy of, so
 1. Clone the repository:
 
    ```
-   git clone --recursive https://github.com/PongooDev/CoreV2
+   git clone --recursive https://github.com/xXJoshyDevXx/FORGE-GameServer
 
-   cd CoreV2
+   cd FORGE-GameServer
    ```
 
 2. Open [`Core.sln`](Core.sln) in Visual Studio
@@ -183,7 +180,7 @@ Include all of the following in a report if possible:
 4. Reproduction steps
 5. Screenshots
 6. Server log
-7. Core commit
+7. FORGE GameServer commit
 8. Anything else that may help
 
 **Issues that are overly broad, contain only a crash log without context, or provide too little information to accurately show or reproduce the problem may be closed until the required details are supplied.**
@@ -200,7 +197,7 @@ Before submitting code:
 
 **Pull requests may be declined when they are inaccurate, untested, overly broad, unrelated to the reported issue, or harmful to other supported versions.**
 
-## ❤️ Support Core
+## Support the upstream Core project
 
 Core is an open-source ecosystem consisting of multiple interconnected projects.
 
@@ -229,7 +226,7 @@ For more help, join the [Core Discord](https://discord.gg/auzEaKs7AS).
 
 ## License
 
-Core V2 is licensed under the [GNU General Public License v3.0](LICENSE).
+FORGE GameServer is derived from CoreV2 and licensed under the [GNU General Public License v3.0](LICENSE).
 
 ---
 If you use Core in another project, please credit the Core project.
