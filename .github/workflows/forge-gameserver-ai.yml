@@ -53,9 +53,10 @@ jobs:
         id: patch
         env:
           FORGE_OLLAMA_MODEL: ${{ vars.FORGE_OLLAMA_MODEL || 'qwen2.5-coder:7b' }}
+          FORGE_OLLAMA_CONTEXT: ${{ vars.FORGE_OLLAMA_CONTEXT || '16384' }}
         run: node automation/game-server-agent.mjs propose
       - name: Preserve generated proposal
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: forge-gameserver-proposal
@@ -130,4 +131,4 @@ jobs:
           else
             message="FORGE native patch could not be published. Reason: ${DRAFT_REASON:-Inspect the draft job logs and GitHub Actions PR permissions.}"
           fi
-          gh issue comment "$ISSUE" --body "$message"
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "$message"
