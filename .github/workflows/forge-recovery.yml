@@ -1,0 +1,33 @@
+name: FORGE durable recovery queue
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+  actions: write
+
+concurrency:
+  group: forge-durable-queue
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/main' && github.repository == 'xXJoshyDevXx/FORGE-GameServer'
+    runs-on: [self-hosted, Windows, forge-ai]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Reconcile unfinished work and dispatch one eligible retry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORGE_QUEUE_MODE: native
+        run: node automation/queue.mjs

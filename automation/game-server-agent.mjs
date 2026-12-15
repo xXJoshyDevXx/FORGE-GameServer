@@ -2,6 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, lstatSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { readTaskEvent } from './queue-event.mjs';
+
 const MODEL = process.env.FORGE_OLLAMA_MODEL || 'qwen2.5-coder:7b';
 const OUTPUT = join(process.env.RUNNER_TEMP || '.', 'forge-gameserver-proposal.json');
 const MAX_FILE = 250000;
@@ -114,7 +116,7 @@ export function candidatesFor(files, text) {
 }
 
 function issueEvent() {
-  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+  const event = readTaskEvent(process.env.GITHUB_EVENT_PATH, process.env.GITHUB_EVENT_NAME);
   const issue = event.issue;
   if (!Number.isSafeInteger(issue?.number) || issue.number < 1 || issue.pull_request) throw new Error('This workflow needs a GitHub issue.');
   const details = [issue.title, issue.body, event.comment?.body].filter(Boolean).join('\n').slice(0, 8500);

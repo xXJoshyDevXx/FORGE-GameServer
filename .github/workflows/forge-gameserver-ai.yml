@@ -1,9 +1,24 @@
 name: FORGE native game-server AI
+run-name: "${{ inputs.issue_number && format('FORGE queued issue #{0}', inputs.issue_number) || github.event.issue.title || 'FORGE native game-server AI' }}"
 on:
   issues:
     types: [opened, reopened]
   issue_comment:
     types: [created]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        required: true
+        description: Existing open issue to resume
+        type: string
+      queue_feedback:
+        required: false
+        description: Previous failure context
+        type: string
+      queue_repair:
+        description: Correct failed draft
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'automation/**'
@@ -11,9 +26,10 @@ on:
 
 permissions:
   contents: read
+  issues: read
 
 concurrency:
-  group: forge-native-ai-${{ github.event.issue.number || github.run_id }}
+  group: forge-native-ai-${{ github.event.issue.number || inputs.issue_number || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -34,9 +50,10 @@ jobs:
   propose:
     if: >-
       github.repository == 'xXJoshyDevXx/FORGE-GameServer' &&
-      (github.event_name == 'issues' || github.event_name == 'issue_comment') &&
-      github.actor == 'xXJoshyDevXx' &&
-      github.event.sender.type == 'User' &&
+      github.ref == 'refs/heads/main' &&
+      (((github.event_name == 'issues' || github.event_name == 'issue_comment') &&
+      github.actor == 'xXJoshyDevXx' && github.event.sender.type == 'User') ||
+      (github.event_name == 'workflow_dispatch' && (github.actor == 'xXJoshyDevXx' || github.actor == 'github-actions[bot]'))) &&
       !github.event.issue.pull_request
     runs-on: [self-hosted, Windows, forge-ai]
     timeout-minutes: 70
@@ -52,6 +69,7 @@ jobs:
       - name: Generate a native C++ patch using local Ollama
         id: patch
         env:
+          GH_TOKEN: ${{ github.token }}
           FORGE_OLLAMA_MODEL: ${{ vars.FORGE_OLLAMA_MODEL || 'qwen2.5-coder:7b' }}
           FORGE_OLLAMA_CONTEXT: ${{ vars.FORGE_OLLAMA_CONTEXT || '16384' }}
         run: node automation/game-server-agent.mjs propose
@@ -121,10 +139,12 @@ jobs:
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ steps.patch.outputs.issue }}
         shell: bash
         run: |
           set -euo pipefail
-          issue=$(node -p "JSON.parse(require('fs').readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')).issue.number")
+          issue="$ISSUE"
+          [[ "$issue" =~ ^[1-9][0-9]*$ ]]
           branch="forge-ai/native-issue-$issue-$GITHUB_RUN_ID"
           git switch -c "$branch"
           git -c user.name="forge-ai" -c user.email="forge-ai@users.noreply.github.com" commit -m "FORGE AI: native game-server patch for issue #$issue"
@@ -137,7 +157,7 @@ jobs:
 
   report:
     needs: [propose, verify, draft]
-    if: always() && github.event.issue.number && needs.propose.result != 'skipped'
+    if: always() && (github.event.issue.number || inputs.issue_number) && needs.propose.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -146,7 +166,7 @@ jobs:
       - name: Report native patch status on the issue
         env:
           GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ github.event.issue.number }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue_number }}
           PROPOSE: ${{ needs.propose.result }}
           DRAFT: ${{ needs.draft.result }}
           VERIFY: ${{ needs.verify.result }}
@@ -164,5 +184,8 @@ jobs:
             message="FORGE native patch failed hosted compilation or verification. Inspect the verify job; no PR or deployment was made."
           else
             message="FORGE native patch could not be published. Reason: ${DRAFT_REASON:-Inspect the draft job logs and GitHub Actions PR permissions.}"
+          fi
+          if [[ "$DRAFT" != "success" || -z "$PR_URL" ]]; then
+            message="$message This issue remains in the durable recovery queue for another eligible attempt."
           fi
           gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "$message"
