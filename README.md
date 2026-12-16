@@ -18,8 +18,8 @@ These are upstream support claims, not independent FORGE gameplay verification.
 
 | Status | Fortnite versions |
 | --- | --- |
-| Full support ✅ | 1.1 – 12.40 |
-| In development 🚧 | 12.41 |
+| Full support ✅ | 1.1 – 12.41 |
+| In development 🚧 | 12.50 |
 
 Upstream CoreV2 moves forward one build at a time and skips builds nobody has a copy of, so full support is always one range: every build from the first version to the last one listed. Fortnite 3.4, 4.3 and 12.20 are not supported: nobody has a copy of them, so the range skips them.
 
@@ -126,7 +126,8 @@ Upstream CoreV2 moves forward one build at a time and skips builds nobody has a 
 | 12.30 | Release-12.30 CL-12493283 | Full support ✅ |
 | 12.30 | Release-12.30 CL-12624643 | Full support ✅ |
 | 12.40 | Release-12.40 CL-12837456 | Full support ✅ |
-| 12.41 | Release-12.41 CL-12905909 | In development 🚧 |
+| 12.41 | Release-12.41 CL-12905909 | Full support ✅ |
+| 12.50 | Release-12.50 CL-13137020 | In development 🚧 |
 
 </details>
 

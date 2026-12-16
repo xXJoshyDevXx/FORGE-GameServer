@@ -8,6 +8,7 @@
 #include "Athena/CoreGalileoMeshRoot.h"
 #include "Athena/CoreSnowMeshRoot.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_ExternalEmote.h"
 #include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Athena/FortPoiManager.h"
 #include "Athena/FortPoiVolume.h"
@@ -336,6 +337,8 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
         // 8.51's Unvaulting: its Blueprint waits for a mesh network node and the root's state (Athena/CoreSnowMeshRoot.h).
         // Epic's session joined the mesh once the world was ready (AFortGameSession::SetMeshNodeType).
         FCoreSnowMeshRoot::SetUp(Athena);
+        // 12.50's Party Royale pool is a mesh Edge from before begin play (CoreV2 #1159); its game state exists now.
+        AFortGameMode::SetServerMeshNode(GetWorld());
         // Season X's map (10.00+): Athena_POI_Foundations' BP_CalendarDynamicPOISelect actors (Dusty Depot's lab, 10.00's
         // Tilted Town, 10.10's Retail Row) watch the calendar only once UFortAsyncAction_MeshNetworkReady (10.10
         // 0x116FA80) answers, which waits while the node type is Unknown, and their OnReady goes on only for Root or
@@ -804,10 +807,12 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
         Athena->NotifyMatchEntered(FortPlayerController, UniqueId.ToString());
     }
     // AFortGameModeAthena::InitNewPlayer's mutator loop (ShouldInitNewPlayer, HandleInitNewPlayer) isn't in the client
-    // build; Spy Games' perk mutator makes the joined player's perk component there (12.00+).
+    // build; Spy Games' perk mutator makes the joined player's perk component there (12.00+), and an event's emote mutator
+    // its emote component (12.41).
     if (FortPlayerController && Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)))
     {
         AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerForAll(FortPlayerController);
+        AFortAthenaMutator_ExternalEmote::HandleInitNewPlayerForAll(FortPlayerController);
     }
 
     AFortPlayerStateOutpost* OutpostPlayerState = Cast<AFortPlayerStateOutpost>(reinterpret_cast<UObject*>(PlayerState));

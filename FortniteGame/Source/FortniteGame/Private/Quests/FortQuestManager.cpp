@@ -45,6 +45,7 @@
 #include "Pawns/FortPlayerPetRepState.h"
 #include "Packed.h"
 #include "Weapons/FortWeapon.h"
+#include "Player/FortCheatManager.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
@@ -97,6 +98,10 @@ static bool bLastEventFlushed = false;
 // brought one to its count (SendComplexCustomStatEvent's QuestActive and QuestCompleted, 7.30 on).
 static bool bLastEventMatchedObjective = false;
 static bool bLastEventCompletedObjective = false;
+// Set while UFortQuestManager::SendComplexCustomStatEvent sends its event, which a Blueprint (or C++) called to name its
+// challenge: the warmup gate in SendStatEventWithTagsHK lets it through as it does Custom events (#1127). The build's own
+// typed ComplexCustom sends (the stripped wrapper's calls) don't set it.
+static bool bSendingComplexCustomStatEvent = false;
 // Set while a timer's flush of the pawn's recorded damage runs (UFortQuestManager::BindDamageDone): the pawn plays on, so
 // its events are saved as the others are.
 static bool bInTimedDamageFlush = false;
@@ -1978,6 +1983,39 @@ static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerA
     }
 }
 
+// 12.21 to 12.41 keep the exec but not the body: 12.41's UFunction runs the float exec it shares with
+// UCaptureComponent::SetProgressDecaySpeed (RVA 0x26B6760), which steps XpAmount and calls the shared empty function.
+// Epic's body isn't in any build on hand; best guess at what it did: the amount as one XP event's worth of match XP
+// (OnXpValueDeltasUpdate's MatchXp), which the registered XP component's intact OnXpUpdated adds to TotalXpEarned, the
+// XP the match report sends (AFortGameModeAthena's recordresults). No Supercharged XP and no popup: it names no accolade.
+void UFortQuestManager::GiveAthenaXp(float XpAmount)
+{
+    UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(GetOuter());
+    AFortPlayerController* const PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
+    AFortPlayerControllerAthena* const AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable() && HasXPDelegates()
+        ? Cast<AFortPlayerControllerAthena>(PlayerController) : nullptr;
+    UFortPlayerControllerAthenaXPComponent* const XPComponent = AthenaController ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr;
+    AFortPlayerController* const ReplyTo = UFortCheatManager::ReplyTo ? UFortCheatManager::ReplyTo : PlayerController;
+    const int32_t Xp = FMath::TruncToInt(XpAmount);
+    if (!XPComponent || Xp <= 0)
+    {
+        if (ReplyTo)
+        {
+            ReplyTo->ClientMessage(XPComponent ? FString(L"giveathenaxp needs an amount above 0") : FString(L"giveathenaxp needs a Battle Royale match with match XP"));
+        }
+        return;
+    }
+    // Possession registers it (AFortPlayerController::Possess); registering again changes nothing.
+    XPComponent->RegisterWithQuestManager(this);
+    BroadcastXpValueDeltasUpdate(this, 0, 0, 0, 0, Xp, Xp);
+    const int32_t TotalXp = XPComponent->TotalXpEarned;
+    UE_LOG(LogFortQuest, Log, TEXT("XP events: %s was given %d XP (giveathenaxp), %d XP in the match"), *GetNameSafe(PlayerController), Xp, TotalXp);
+    if (ReplyTo)
+    {
+        ReplyTo->ClientMessage(FString::Printf(TEXT("Gave %d XP: %d XP in the match, sent to your account when the match ends"), Xp, TotalXp));
+    }
+}
+
 // 11.00 (CL-9603448): Chapter 2's XP events (the medals, the accolades and their popups) come from the stat events,
 // through the XP table's rows (21.40's UFortQuestManagerComponent_Athena::CheckForXPTriggerOnStatEvent, from
 // HandleSendStatEvent). 11.00's quest manager holds their delegates (OnObjectiveStatXPGranted, OnXpValueDeltasUpdate),
@@ -2636,6 +2674,49 @@ DEFINE_FUNCTION(UFortQuestManager::execInitializeQuestAbilities)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortQuestManager::execGiveAthenaXp)
+{
+    P_GET_PROPERTY(UFloatProperty, Z_Param_XpAmount);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+#if WITH_SERVER_CODE
+    static_cast<UFortQuestManager*>(Context)->GiveAthenaXp(Z_Param_XpAmount);
+#else
+    (void)Z_Param_XpAmount;
+#endif
+    P_NATIVE_END;
+}
+
+void UFortQuestManager::HookGiveAthenaXp()
+{
+#if WITH_SERVER_CODE
+    // The exec is shared (12.41's with UCaptureComponent::SetProgressDecaySpeed), so only this UFunction gets Core's native.
+    // Builds without the UFunction (before 12.21; 7.10, 9.00 and 9.30 have no such name), or whose exec reaches a body, keep theirs.
+    UFunction* const Function = FindStaticFunction_GiveAthenaXp();
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    if (!Exec)
+    {
+        return;
+    }
+    // Finder's result (std::vector), kept by rule.
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Exec);
+    const uintptr_t Native = Calls.empty() ? 0 : Calls.back().second;
+    if (!Native || !Finder::IsStubFunction(Native))
+    {
+        UE_LOG(LogFortQuest, Log, TEXT("Finder: UFortQuestManager::GiveAthenaXp is native in this build (exec +0x%llX)"), Exec - Finder::ImageBase());
+        return;
+    }
+    if (!UFortPlayerControllerAthenaXPComponent::IsAvailable() || !HasXPDelegates())
+    {
+        UE_LOG(LogFortQuest, Log, TEXT("Finder: UFortQuestManager::GiveAthenaXp is stripped (exec +0x%llX) and not restored here: no match XP component"), Exec - Finder::ImageBase());
+        return;
+    }
+    Function->SetNativeFunc(&execGiveAthenaXp);
+    bGiveAthenaXpRestored = true;
+    UE_LOG(LogFortQuest, Log, TEXT("Hook UFortQuestManager::GiveAthenaXp: native (exec +0x%llX was compiled out)"), Exec - Finder::ImageBase());
+#endif
+}
+
 // 10.30 on: no Damage stat event is left (none of the stripped wrapper's calls sends one). Core's handler of the pawn's
 // OnDidDamage, bound as the pawn is possessed (InitializeQuestAbilities' trigger), sends it.
 static void BindPawnDidDamage(UFortQuestManager* QuestManager, APawn* PlayerPawn)
@@ -3090,6 +3171,7 @@ void UFortQuestManager::HookNatives()
 {
 #if WITH_SERVER_CODE
     HookInitializeQuestAbilities();
+    HookGiveAthenaXp();
     // Looked up here, so the boot log says it (BindDamageDone uses it from the first player on).
     if (Member_DamageEventFlushDelaySeconds.IsAvailable())
     {
@@ -3474,7 +3556,9 @@ void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const 
     }
     bLastEventMatchedObjective = false;
     bLastEventCompletedObjective = false;
+    bSendingComplexCustomStatEvent = true;
     SendStatEvent(EFortQuestObjectiveStatEvent::GetComplexCustom(), TargetObject, TargetTags, SourceTags, ContextTags, Count, false);
+    bSendingComplexCustomStatEvent = false;
     // Core's: 7.30's QuestActive and QuestCompleted (the build's native never writes them) are whether the event matched
     // an objective of one of the player's active quests, and whether it brought one to its count.
     QuestActive = bLastEventMatchedObjective;
@@ -3844,7 +3928,13 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     // and Creative (Athena_CheckCreativeMode) but no game phase, sends hit_player_with_snowball through
     // AthenaQuestFunctionLibrary's Athena_GiveQuestUpdateToPlayers and plays its quest success sound and glow; the
     // 14 Days of Fortnite snowball hit counted on the spawn island in the live game.
-    if (Type != EFortQuestObjectiveStatEvent::GetCustom() && !This->CanMakeQuestProgression())
+    // So are SendComplexCustomStatEvent's (#1127): 9.30's B_Toy_WaterBalloon, on a server hit, checks Creative and
+    // Quest_BR_FDS_HitPlayer_Waterballoon (fds_hitplayer_athena_waterballoon) but no game phase and sends Athena.Quests.FDS.
+    // WaterBalloonHit through it; a 9.30 stream on Epic's servers shows the toy's hit moving that challenge to 1/3 during
+    // "Waiting for players".
+    const bool bBlueprintStatEvent = Type == EFortQuestObjectiveStatEvent::GetCustom()
+        || (bSendingComplexCustomStatEvent && Type == EFortQuestObjectiveStatEvent::GetComplexCustom());
+    if (!bBlueprintStatEvent && !This->CanMakeQuestProgression())
     {
         TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, L"ignored during warmup");
         static FWeakObjectPtr LoggedFor;
@@ -3901,12 +3991,16 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
         bInMatch = Alive[Index] == PlayerController;
     }
     // 11.00+: held while the player is in the match, then saved after the end-of-match ClientQuestsUpdated
-    // (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress).
+    // (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress). Only leaving AlivePlayers ends the hold here, not
+    // bPawnDamageDone: 11.00+ have no native flush of the pawn's recorded damage at its death (gone from 10.30), so a Damage
+    // event about the player's own pawn is Core's HandlePawnDidDamage for a hit on themselves, mid-match. One flushed a
+    // living winner's hold at 21:34:39 (#1128, 12.30: mid-match UpdateQuests resumed, the end-of-match list stayed empty).
+    // The death itself ends it from OnPawnDied.
     UFortPlayerControllerAthenaXPComponent* XPComponent = PlayerController && UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
         ? static_cast<UFortPlayerControllerAthenaXPComponent*>(const_cast<AFortPlayerControllerAthena*>(PlayerController)->XPComponent) : nullptr;
     if (XPComponent && !MatchQuestUpdatesOf(This, reinterpret_cast<UObject*>(GameMode)).bQuestsReported)
     {
-        if (!bInMatch || bPawnDamageDone)
+        if (!bInMatch)
         {
             XPComponent->SendEndOfMatchQuests(This);
         }
