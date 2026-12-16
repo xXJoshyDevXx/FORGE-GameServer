@@ -8,13 +8,21 @@
 #include "Templates/SharedPointer.h"
 #include "UObject/Object.h"
 
+// The MCP's answer to a profile query or command: FOnlineError first (bSucceeded, then ErrorRaw +0x08, ErrorCode +0x18).
+struct FMcpQueryResult;
+
 class UMcpProfile : public UObject
 {
     DefineUnrealClass(UMcpProfile, McpProfileSys)
 
 public:
-    // The revision of the profile the client holds: -1 until a query's answer has filled it.
+    // The revision of the profile the client holds: -1 until a query's answer has filled it (a server's starts at 0).
     DefineUProperty(int64_t, ProfileRevision)
+
+    // Full queries still in flight: QueryProfile counts one up, OnQueryProfileComplete (12.41 0x7FF7BE5F5290) down. A
+    // server's fresh profile already has ProfileRevision 0 before its first answer, so readers wait while this is above 0
+    // (12.41 CacheRoundStartInfo 0x7FF7BF03A740). Reflected on 12.41; reads 0 where a build doesn't reflect it.
+    DefineOptionalUProperty(int32_t, FullProfileQueryQueued)
 
     // The delegate HandleProfileUpdate (7.00 0x955BE0) broadcasts once an update (a query's whole profile or a command's
     // changes) has changed the profile's items: 21.40's ItemsUpdatedDelegate. 7.00's takes one 8-byte argument (the
@@ -72,6 +80,18 @@ public:
         // bytes in 1.8.1 (inline storage, its heap pointer, then the size, which is 0 while unbound).
         alignas(16) uint8_t OnComplete[0x80] = {};
         Natives::UMcpProfile_QueryProfile(this, OnComplete, false);
+        return true;
+    }
+
+    // QueryProfile with a completion (FMcpQueryComplete, TDelegate<void(const FMcpQueryResult&)>), which the query's
+    // context copies and runs with the answer.
+    bool QueryProfile(const TBaseDelegate<void, const FMcpQueryResult&>& OnComplete)
+    {
+        if (!Natives::UMcpProfile_QueryProfile)
+        {
+            return false;
+        }
+        Natives::UMcpProfile_QueryProfile(this, &OnComplete, false);
         return true;
     }
 
