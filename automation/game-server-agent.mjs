@@ -4,11 +4,11 @@ import { join } from 'node:path';
 
 import { readTaskEvent } from './queue-event.mjs';
 
-const MODEL = process.env.FORGE_OLLAMA_MODEL || 'qwen2.5-coder:7b';
+const MODEL = process.env.FORGE_OLLAMA_MODEL || 'qwen3.5:9b';
 const OUTPUT = join(process.env.RUNNER_TEMP || '.', 'forge-gameserver-proposal.json');
 const MAX_FILE = 250000;
 const MAX_ATTEMPTS = 5;
-const CONTEXT = Number(process.env.FORGE_OLLAMA_CONTEXT || 16384);
+const CONTEXT = Number(process.env.FORGE_OLLAMA_CONTEXT || 8192);
 
 export function projectGuidance(issue) {
   const paths = ['AGENTS.md', '.claude/skills/fix-gameserver-issue/SKILL.md', 'docs/agents/building.md'];
@@ -17,7 +17,7 @@ export function projectGuidance(issue) {
   if (/strip|hook|delegate|timer/i.test(issue)) paths.push('docs/agents/restoring-stripped-functions.md', '.claude/skills/restore-stripped-function/SKILL.md');
   if (/new build|bring.up|support.*version/i.test(issue)) paths.push('docs/agents/new-build-bringup.md', '.claude/skills/new-build-bringup/SKILL.md');
   paths.push('docs/agents/reverse-engineering.md', 'docs/agents/headless-server-testing.md', '.claude/skills/pre-commit-review/SKILL.md');
-  return paths.map(path => { const source = read(path); const limit = path === 'AGENTS.md' ? 6500 : 1800; return path + '\n' + source.slice(0, limit); }).join('\n\n').slice(0, 16000);
+  return paths.map(path => { const source = read(path); const limit = path === 'AGENTS.md' ? 6500 : 1800; return path + '\n' + source.slice(0, limit); }).join('\n\n').slice(0, 8000);
 }
 const nativePath = /^(?:FortniteGame\/Source\/FortniteGame|Core|Server|Engine\/Source\/Runtime|Engine\/Plugins\/Runtime)\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:cpp|cc|cxx|h|hpp)$/;
 const generic = new Set('about after again against allow also always another before build builds change changes check client code complete could currently description does everything expected failure feature first fixes game github have into issue just launcher make many missing model more needs only other please report request should source support system tests that their them there these this through version when which while with work working would your'.split(' '));
@@ -107,10 +107,14 @@ export function candidatesFor(files, text) {
   const chosen = [];
   const seen = new Map();
   for (const window of windows) {
-    if ((seen.get(window.file) || 0) >= 2) continue;
+    if (seen.has(window.file)) continue;
     chosen.push(window);
     seen.set(window.file, (seen.get(window.file) || 0) + 1);
     if (chosen.length >= MAX_ATTEMPTS) break;
+  }
+  if(chosen.length<MAX_ATTEMPTS) for(const window of windows) {
+    if(!chosen.includes(window)) chosen.push(window);
+    if(chosen.length>=MAX_ATTEMPTS) break;
   }
   return chosen;
 }
@@ -157,8 +161,8 @@ async function askModel(file, excerpt, task, feedback) {
     'Make the replacement compile with the surrounding source. Do not only add comments or TODOs.'
   ].join(' ');
   const body = {
-    model: MODEL, stream: false, format: responseFormat,
-    options: { temperature: 0.1, num_ctx: CONTEXT, num_predict: 2400 },
+    model: MODEL, stream: false, think: false, keep_alive: '0', format: responseFormat,
+    options: { temperature: 0.1, num_ctx: CONTEXT, num_predict: 2048 },
     messages: [
       { role: 'system', content: prompt },
       { role: 'user', content: JSON.stringify({ issue: task, file, source: excerpt, projectGuidance: projectGuidance(task.details), previousFailure: feedback }) }
@@ -195,7 +199,7 @@ async function propose() {
   const files = tracked();
   const windows = candidatesFor(files, task.details);
   if (!windows.length) throw new Error('No related native C++ implementation files were found in the fork.');
-  let feedback = '';
+  let feedback = 'Use the prior CI failure and maintainer follow-up in the issue context. A source change is only a candidate until it passes compile and live verification.';
   const base = git('rev-parse', 'HEAD');
   for (let attempt = 0; attempt < windows.length; attempt++) {
     const candidate = windows[attempt];
