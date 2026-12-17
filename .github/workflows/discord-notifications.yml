@@ -25,7 +25,7 @@ permissions:
 jobs:
   notify:
     runs-on: ${{ fromJSON(vars.FORGE_NATIVE_BUILD_RUNNERS || '["self-hosted", "Windows", "forge-ai"]') }}
-    timeout-minutes: 4
+    timeout-minutes: 12
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -41,7 +41,47 @@ jobs:
 
           import { readFileSync } from 'node:fs';
           const event = process.env.GITHUB_EVENT_NAME;
-          const data = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          const input = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          async function githubJson(path) {
+            const response = await fetch(new URL(path, process.env.GITHUB_API_URL), {
+              headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN, Accept: 'application/vnd.github+json' },
+              signal: AbortSignal.timeout(8000),
+            });
+            if (!response.ok) throw new Error('GitHub status lookup failed (HTTP ' + response.status + ')');
+            return response.json();
+          }
+
+          async function sendPayload(payload) {
+          const issuer = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+          issuer.searchParams.set('audience', 'usac-bot:forge-discord');
+          const response = await fetch(issuer, {
+            headers: { Authorization: `Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` },
+            signal: AbortSignal.timeout(10000),
+          });
+          if (!response.ok) throw new Error(`GitHub identity request returned HTTP ${response.status}`);
+          const { value } = await response.json();
+          console.log(`::add-mask::${value}`);
+          const endpoint = 'https://api.usacmilitary.com/integrations/github/forge';
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            const result = await fetch(endpoint, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${value}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+              signal: AbortSignal.timeout(15000),
+            }).catch(() => null);
+            if (result?.ok) {
+              const status = (await result.json()).status;
+              if (typeof status !== 'string') throw new Error('Notification receiver returned no delivery status');
+              return status;
+            }
+            if (attempt === 3 || (result && result.status < 500 && result.status !== 429)) {
+              throw new Error(`FORGE notification failed (HTTP ${result?.status ?? 'unreachable'})`);
+            }
+            await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+          }
+          }
+
+          async function notify(data) {
           const fixedTypes = {
             release: 'releases',
             pull_request_target: 'pulls',
@@ -51,7 +91,7 @@ jobs:
           if (event === 'issues' || event === 'pull_request_target') {
             payload.action = data.action === 'closed' && data.pull_request?.merged ? 'merged' : data.action;
             if (data.action === 'labeled') {
-              if (event !== 'issues' || data.label?.name !== 'forge-awaiting-verification') process.exit(0);
+              if (event !== 'issues' || data.label?.name !== 'forge-awaiting-verification') return 'skipped';
               payload.action = 'nativeVerification';
             }
           }
@@ -60,36 +100,29 @@ jobs:
             payload = { kind: 'comments', action: data.action === 'edited' ? `${target}_edited` : target };
           }
           if (event === 'push') {
-            if (data.deleted || !data.commits?.length) process.exit(0);
+            if (data.deleted || !data.commits?.length) return 'skipped';
             payload = { kind: 'commits' };
           }
           let handoffDetails;
-          async function githubJson(path) {
-            const response = await fetch(new URL(path, process.env.GITHUB_API_URL), {
-              headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN, Accept: 'application/vnd.github+json' },
-              signal: AbortSignal.timeout(8000),
-            });
-            if (!response.ok) throw new Error('GitHub status lookup failed (HTTP ' + response.status + ')');
-            return response.json();
-          }
+
           if (event === 'workflow_run') {
             const run = data.workflow_run;
             const repo = process.env.GITHUB_REPOSITORY;
             if (String(run.head_repository?.id) !== process.env.GITHUB_REPOSITORY_ID ||
-                !/^\d+$/.test(String(run.id)) || !/^\d+$/.test(String(run.run_attempt))) process.exit(0);
-            const ai = run.name === 'FORGE native game-server AI';
-            const build = run.name === 'Build';
-            if (run.head_branch !== 'main' && (!build || !run.head_branch?.startsWith('forge-ai/'))) process.exit(0);
+                !/^\d+$/.test(String(run.id)) || !/^\d+$/.test(String(run.run_attempt))) return 'skipped';
+            const ai = run.path === '.github/workflows/forge-gameserver-ai.yml' || run.name === 'FORGE native game-server AI';
+            const build = run.path === '.github/workflows/build.yml' || run.name === 'Build';
+            if (run.head_branch !== 'main' && (!build || !run.head_branch?.startsWith('forge-ai/'))) return 'skipped';
             const kind = { success: 'buildSuccess', failure: 'buildFailure', timed_out: 'buildFailure',
               cancelled: 'buildFailure', startup_failure: 'buildFailure', action_required: 'buildFailure' }[run.conclusion];
-            if (!kind || (!ai && !build && kind === 'buildSuccess')) process.exit(0);
+            if (!kind || (!ai && !build && kind === 'buildSuccess')) return 'skipped';
             payload = { kind, buildRun: String(run.id), buildAttempt: String(run.run_attempt) };
             if (ai) {
               if (run.conclusion !== 'success') payload.action = run.conclusion === 'cancelled' ? 'aiCancelled' : 'aiFailed';
               else {
                 const { jobs } = await githubJson('/repos/' + repo + '/actions/runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs?per_page=100');
                 const propose = jobs.find(job => job.name === 'propose');
-                if (propose?.conclusion === 'skipped') process.exit(0);
+                if (propose?.conclusion === 'skipped') return 'skipped';
                 const draft = jobs.find(job => job.name === 'draft');
                 const publish = draft?.steps?.find(step => step.name === 'Open native game-server pull request');
                 if (publish?.conclusion === 'success') payload.action = 'aiDraft';
@@ -99,7 +132,7 @@ jobs:
             }
             if (build && run.conclusion === 'success') {
               const { jobs } = await githubJson('/repos/' + repo + '/actions/runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs?per_page=100');
-              if (!jobs.some(job => job.name === 'build' && job.conclusion === 'success')) process.exit(0);
+              if (!jobs.some(job => job.name === 'build' && job.conclusion === 'success')) return 'skipped';
               if (run.head_branch !== 'main') payload.action = 'nativeReview';
               else if (/^\d+$/.test(String(run.run_number))) {
                 // GITHUB_TOKEN-created releases may not emit a new workflow; check the exact main release here.
@@ -116,7 +149,7 @@ jobs:
               }
             }
           }
-          if (!payload.kind) process.exit(0);
+          if (!payload.kind) return 'skipped';
 
           const clip = (value, max) => typeof value === 'string' ? value.slice(0, max) : undefined;
           const details = {
@@ -155,32 +188,55 @@ jobs:
           }
           payload.details = { ...details, ...handoffDetails };
 
-          const issuer = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
-          issuer.searchParams.set('audience', 'usac-bot:forge-discord');
-          const response = await fetch(issuer, {
-            headers: { Authorization: `Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` },
-            signal: AbortSignal.timeout(10000),
-          });
-          if (!response.ok) throw new Error(`GitHub identity request returned HTTP ${response.status}`);
-          const { value } = await response.json();
-          console.log(`::add-mask::${value}`);
-          const endpoint = 'https://api.usacmilitary.com/integrations/github/forge';
-          for (let attempt = 1; attempt <= 3; attempt++) {
-            const result = await fetch(endpoint, {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${value}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload),
-              signal: AbortSignal.timeout(15000),
-            }).catch(() => null);
-            if (result?.ok) {
-              console.log(`FORGE notification: ${(await result.json()).status}`);
-              break;
-            }
-            if (attempt === 3 || (result && result.status < 500 && result.status !== 429)) {
-              throw new Error(`FORGE notification failed (HTTP ${result?.status ?? 'unreachable'})`);
-            }
-            await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+
+            return sendPayload(payload);
           }
+
+          const recovery = event === 'workflow_run' && input.workflow_run?.head_branch === 'main' &&
+            input.workflow_run?.conclusion === 'success' &&
+            String(input.workflow_run?.head_repository?.id) === process.env.GITHUB_REPOSITORY_ID &&
+            (input.workflow_run.path === '.github/workflows/forge-recovery.yml' || input.workflow_run.name === 'FORGE durable recovery queue');
+
+          if (recovery) {
+            // Recover missed completed events without recreating or guessing a delivery ID.
+            // One-day incident window starts at the reported 09:19 UTC outage, then use a rolling two-hour overlap.
+            // The authenticated receiver deduplicates each original run/attempt, including past successful deliveries.
+            const outage = Date.parse('2026-12-17T09:19:00Z');
+            const now = Date.now();
+            const since = now < outage + 24 * 60 * 60 * 1000 ? Math.min(outage, now - 2 * 60 * 60 * 1000) : now - 2 * 60 * 60 * 1000;
+            const repo = process.env.GITHUB_REPOSITORY;
+            const paths = ["forge-gameserver-ai.yml","build.yml"];
+            const candidates = [];
+            for (const file of paths) {
+              const { workflow_runs } = await githubJson('/repos/' + repo + '/actions/workflows/' + file + '/runs?status=completed&per_page=100');
+              for (const run of workflow_runs || []) {
+                if (run.path !== '.github/workflows/' + file || String(run.head_repository?.id) !== process.env.GITHUB_REPOSITORY_ID ||
+                    !/^\d+$/.test(String(run.id)) || !/^\d+$/.test(String(run.run_attempt)) ||
+                    !Number.isFinite(Date.parse(run.updated_at)) || Date.parse(run.updated_at) < since ||
+                    !['success','failure','timed_out','cancelled','startup_failure','action_required'].includes(run.conclusion)) continue;
+                candidates.push(run);
+              }
+            }
+            const unique = [...new Map(candidates.map(run => [String(run.id) + ':' + run.run_attempt, run])).values()].sort((a,b) => Date.parse(a.updated_at)-Date.parse(b.updated_at));
+            const counts = {};
+            let failures = 0;
+            for (const run of unique.slice(0, 100)) {
+              try {
+                const status = await notify({ workflow_run: run, sender: run.actor });
+                counts[status] = (counts[status] || 0) + 1;
+                console.log('FORGE notification: ' + status + ' (reconciled run ' + run.id + ' attempt ' + run.run_attempt + ')');
+              } catch (err) {
+                failures++;
+                console.error('Notification reconciliation failed for run ' + run.id + ': ' + err.message);
+              }
+            }
+            console.log('FORGE reconciliation summary: ' + JSON.stringify({ eligible: unique.length, attempted: Math.min(unique.length,100), counts, failures }));
+            if (failures || unique.length > 100) throw new Error('Notification reconciliation incomplete; next recovery cycle will retry');
+          } else {
+            const status = await notify(input);
+            console.log('FORGE notification: ' + status);
+          }
+
           '@
           $script | node --input-type=module
           if ($LASTEXITCODE -ne 0) {
