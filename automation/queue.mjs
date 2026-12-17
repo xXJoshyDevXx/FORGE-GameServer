@@ -4,13 +4,14 @@ import { appendFileSync } from 'node:fs';
 const repo = process.env.GITHUB_REPOSITORY;
 const mode = process.env.FORGE_QUEUE_MODE;
 const agent = mode === 'native' ? 'forge-gameserver-ai.yml' : 'forge-agent.yml';
-const prefix = mode === 'native' ? /^forge-ai\/native-issue-(\d+)-\d+$/ : /^forge-ai\/issue-(\d+)(?:-comment-\d+)?-\d+-\d+$/;
+const prefix = mode === 'native' ? /^forge-ai\/native-issue-(\d+)-\d+(?:-\d+)?$/ : /^forge-ai\/issue-(\d+)(?:-comment-\d+)?-\d+-\d+$/;
 const active = run => run.status !== 'completed';
 const failed = run => ['failure', 'cancelled', 'timed_out', 'startup_failure', 'action_required', 'stale'].includes(run.conclusion);
 const age = run => Date.now() - Date.parse(run.updated_at || run.created_at);
 const mins = n => n * 60000;
 const label = 'forge-queued';
 const waiting = 'forge-awaiting-verification';
+const needsRepair = 'forge-needs-repair';
 const repair = '<!-- forge-ci-repair -->';
 const now = Date.now();
 
@@ -77,7 +78,8 @@ function dispatch(issue, retry, feedback) {
 function main() {
   if (!['launcher', 'native'].includes(mode) || !['xXJoshyDevXx/FORGE', 'xXJoshyDevXx/FORGE-GameServer'].includes(repo)) throw new Error('Unexpected queue repository.');
   for (const [name, color, desc] of [[label, '0E8A16', 'Open work retained by FORGE recovery queue'],
-    [waiting, 'FBCA04', 'A candidate passed CI; review or live verification is still required']]) {
+    [waiting, 'FBCA04', 'A candidate passed CI; review or live verification is still required'],
+    [needsRepair, 'B60205', 'Candidate rejected by review; requires a corrected proposal']]) {
     gh('label', 'create', name, '--repo', repo, '--color', color, '--description', desc, '--force');
   }
 
@@ -93,7 +95,7 @@ function main() {
   const prs = all('pulls?state=open&per_page=100').filter(pr => pr.head.repo?.full_name === repo && pr.base.ref === 'main' &&
     (pr.user.login === repo.split('/')[0] || pr.user.login === 'github-actions[bot]'));
   for (const pr of prs) setLabel(pr, label, true);
-  const proposals = runs(agent);
+  const proposals = runs(agent).filter(r => r.event === 'workflow_dispatch');
   const builds = runs('build.yml');
   note(issues.length + ' eligible unfinished issues; ' + prs.length + ' trusted open pull requests.');
   if (proposals.some(active) || builds.some(active)) {
@@ -133,26 +135,27 @@ function main() {
       .sort((a, b) => b.number - a.number);
     const pr = linked[0];
     // Native drafts are already compiled before opening. Launcher drafts require CI on the exact head.
+    const rejected = pr?.labels?.some(l => l.name === needsRepair);
     const build = pr && (builds.find(r => r.head_branch === pr.head.ref && r.head_sha === pr.head.sha) || runs('build.yml', '&branch=' + encodeURIComponent(pr.head.ref) + '&head_sha=' + pr.head.sha)[0]);
-    if (pr && !build && mode === 'launcher') {
+    if (pr && !build && !rejected) {
       candidates.push({ issue, priority: 0, run: () => {
         gh('workflow', 'run', 'build.yml', '--repo', repo, '--ref', pr.head.ref);
         note('Queued missing validation build for PR #' + pr.number);
       }});
       continue;
     }
-    if (pr && build && retryAllowed(build)) {
+    if (pr && !rejected && build && retryAllowed(build)) {
       candidates.push({ issue, priority: 0, run: () => retryRun(build) });
       continue;
     }
-    if (pr && (build?.conclusion === 'success' || (mode === 'native' && !build))) {
+    if (pr && !rejected && build?.conclusion === 'success') {
       setLabel(issue, waiting, true);
       note('Issue #' + issue.number + ' retained: PR #' + pr.number + ' awaits review or live verification.');
       continue;
     }
     setLabel(issue, waiting, false);
     // A failed branch gets a fresh implementation attempt, not indefinite identical build retries.
-    if (pr && (!build || !failed(build) || build.run_attempt < 3)) continue;
+    if (pr && !rejected && (!build || !failed(build) || build.run_attempt < 3)) continue;
     const comments = all('issues/' + issue.number + '/comments?per_page=100');
     const latestHuman = comments.filter(c => c.user.login === repo.split('/')[0] || c.author_association === 'COLLABORATOR').at(-1);
     const revised = Math.max(Date.parse(issue.created_at), Date.parse(latestHuman?.updated_at || issue.created_at));
@@ -161,7 +164,7 @@ function main() {
     if (last && Date.parse(last.created_at) >= revised && age(last) < delay) continue;
     if (attempts >= 4) { note('Issue #' + issue.number + ' retained; cooling down after repeated incomplete attempts.'); continue; }
     candidates.push({ issue, priority: last ? Date.parse(last.updated_at) : Date.parse(issue.created_at), run: () =>
-      dispatch(issue, !!pr, pr ? summary(build) + '; previous draft #' + pr.number + ' did not pass. Produce a corrected proposal from current main.' :
+      dispatch(issue, !!pr, pr ? summary(build) + '; previous draft #' + pr.number + (rejected ? ' was rejected by review.' : ' did not pass CI.') + ' Produce a corrected proposal from current main.' :
         last ? summary(last) + '; prior attempt did not finish the issue. Re-read current implementation and address remaining requirements.' :
         'Outstanding issue from the durable queue. Check current implementation before proposing changes.') });
   }
