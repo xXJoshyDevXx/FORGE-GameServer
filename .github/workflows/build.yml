@@ -16,15 +16,18 @@ concurrency:
 
 jobs:
   build:
-    # windows-2022 has Visual Studio 2022 (the v143 toolset the projects and local builds use); windows-latest moved to
-    # Visual Studio 18, whose compiler differs from the owner's builds and whose PCH broke a mixed build (C1853).
-    runs-on: windows-2022
+    if: >-
+      github.repository == 'xXJoshyDevXx/FORGE-GameServer' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && (github.actor == github.repository_owner || github.actor == 'github-actions[bot]')) ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+        (github.event.pull_request.user.login == github.repository_owner || github.event.pull_request.user.login == 'github-actions[bot]')))
+    # Local by default; build-native.ps1 requires VS 2022 v143.
+    runs-on: ${{ fromJSON(vars.FORGE_NATIVE_BUILD_RUNNERS || '["self-hosted", "Windows", "forge-ai"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: true
-
-      - uses: microsoft/setup-msbuild@v2
 
       - uses: actions/setup-node@v5
         with:
@@ -38,40 +41,44 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          $env:CL = "/DCORE_BUILD_NUMBER=${{ github.run_number }} /DCORE_COMMIT=0x$('${{ github.sha }}'.Substring(0, 7))"
-          msbuild Core.sln /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64
+          ./automation/build-native.ps1
 
       - name: Create launcher-compatible FORGE native package
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $package = Join-Path $env:RUNNER_TEMP "forge-native-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          node scripts/package-forge-native.mjs x64/Release "$package"
+          node scripts/package-forge-native.mjs "$env:FORGE_NATIVE_OUTPUT" "$package"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path (Join-Path $package '*') -DestinationPath "$PWD/FORGE-Native.zip" -Force
 
       - name: Publish release
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        shell: bash
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         # GitHub's API sometimes refuses the release with "HTTP 403: Resource not accessible by integration" although the
         # same token publishes the runs before and after it (build-777, build-780), so the publish is retried; a release
         # an attempt half-made gets its files uploaded instead of being created again.
         run: |
-          TAG="build-${{ github.run_number }}"
-          FILES="x64/Release/Core.dll x64/Release/CoreClient.dll x64/Release/CoreRedirect.dll FORGE-Native.zip"
-          for attempt in 1 2 3 4 5; do
-            if gh release view "$TAG" > /dev/null 2>&1; then
-              gh release upload "$TAG" $FILES --clobber && gh release edit "$TAG" --latest && exit 0
-            else
-              gh release create "$TAG" $FILES \
-                --target "${{ github.sha }}" \
-                --title "Build ${{ github.run_number }}" \
-                --notes "$(git log -1 --format='%s (%h)')" \
-                --latest && exit 0
-            fi
-            echo "Publish attempt $attempt failed; retrying in $((attempt * 30)) s"
-            sleep $((attempt * 30))
-          done
-          exit 1
+          $tag = "build-$env:GITHUB_RUN_NUMBER"
+          $latest = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify current main revision' }
+          if ($latest -ne $env:GITHUB_SHA) { Write-Host 'Skipping obsolete revision'; exit 0 }
+          $files = @('Core.dll','CoreClient.dll','CoreRedirect.dll') | ForEach-Object { Join-Path $env:FORGE_NATIVE_OUTPUT $_ }
+          $files += (Join-Path $PWD 'FORGE-Native.zip')
+          for ($attempt=1; $attempt -le 5; $attempt++) {
+            gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              gh release upload $tag @files --clobber --repo $env:GITHUB_REPOSITORY
+              if ($LASTEXITCODE -eq 0) {
+                gh release edit $tag --latest --repo $env:GITHUB_REPOSITORY
+                if ($LASTEXITCODE -eq 0) { exit 0 }
+              }
+            } else {
+              gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "FORGE Native build $env:GITHUB_RUN_NUMBER" --notes "Compiled from $env:GITHUB_SHA; gameplay verification not implied." --latest
+              if ($LASTEXITCODE -eq 0) { exit 0 }
+            }
+            Start-Sleep -Seconds (30*$attempt)
+          }
+          throw 'Could not publish native release after five attempts'
