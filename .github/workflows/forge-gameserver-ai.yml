@@ -1,10 +1,6 @@
 name: FORGE native game-server AI
 run-name: "${{ inputs.issue_number && format('FORGE queued issue #{0}', inputs.issue_number) || github.event.issue.title || 'FORGE native game-server AI' }}"
 on:
-  issues:
-    types: [opened, reopened]
-  issue_comment:
-    types: [created]
   workflow_dispatch:
     inputs:
       issue_number:
@@ -34,8 +30,8 @@ concurrency:
 
 jobs:
   agent-tests:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.user.login == github.repository_owner || github.event.pull_request.user.login == 'github-actions[bot]')
+    runs-on: [self-hosted, Windows, forge-ai]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -45,10 +41,11 @@ jobs:
       - name: Validate agent and test its safeguards
         run: |
           node --check automation/game-server-agent.mjs
-          node --test automation/tests/game-server-agent.test.mjs
+          node --test automation/tests/game-server-agent.test.mjs automation/tests/proposal-transport.test.mjs
 
   propose:
     if: >-
+      github.event_name == 'workflow_dispatch' &&
       github.repository == 'xXJoshyDevXx/FORGE-GameServer' &&
       github.ref == 'refs/heads/main' &&
       (((github.event_name == 'issues' || github.event_name == 'issue_comment') &&
@@ -59,6 +56,15 @@ jobs:
     timeout-minutes: 70
     outputs:
       reason: ${{ steps.patch.outputs.reason }}
+      digest: ${{ steps.transport.outputs.digest }}
+      part0: ${{ steps.transport.outputs.part0 }}
+      part1: ${{ steps.transport.outputs.part1 }}
+      part2: ${{ steps.transport.outputs.part2 }}
+      part3: ${{ steps.transport.outputs.part3 }}
+      part4: ${{ steps.transport.outputs.part4 }}
+      part5: ${{ steps.transport.outputs.part5 }}
+      part6: ${{ steps.transport.outputs.part6 }}
+      part7: ${{ steps.transport.outputs.part7 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,25 +72,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Test agent safeguards
+        run: node --test automation/tests/game-server-agent.test.mjs automation/tests/proposal-transport.test.mjs
       - name: Generate a native C++ patch using local Ollama
         id: patch
         env:
           GH_TOKEN: ${{ github.token }}
-          FORGE_OLLAMA_MODEL: ${{ vars.FORGE_OLLAMA_MODEL || 'qwen2.5-coder:7b' }}
-          FORGE_OLLAMA_CONTEXT: ${{ vars.FORGE_OLLAMA_CONTEXT || '16384' }}
+          FORGE_OLLAMA_MODEL: ${{ vars.FORGE_OLLAMA_MODEL || 'qwen3.5:9b' }}
+          FORGE_OLLAMA_CONTEXT: ${{ vars.FORGE_OLLAMA_CONTEXT || '8192' }}
         run: node automation/game-server-agent.mjs propose
-      - name: Preserve generated proposal
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: forge-gameserver-proposal
-          path: ${{ runner.temp }}/forge-gameserver-proposal.json
-          if-no-files-found: ignore
-          retention-days: 3
+      - name: Transfer validated proposal without artifact storage
+        id: transport
+        shell: pwsh
+        run: node automation/proposal-transport.mjs pack "$env:RUNNER_TEMP/forge-gameserver-proposal.json"
 
   verify:
     needs: propose
-    runs-on: windows-2022
+    runs-on: ${{ fromJSON(vars.FORGE_NATIVE_BUILD_RUNNERS || '["self-hosted", "Windows", "forge-ai"]') }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -96,30 +100,34 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: actions/download-artifact@v4
-        with:
-          name: forge-gameserver-proposal
-          path: ${{ runner.temp }}
+      - name: Restore checksummed proposal
+        shell: pwsh
+        env:
+          PROPOSAL_DIGEST: ${{ needs.propose.outputs.digest }}
+          PROPOSAL_PART0: ${{ needs.propose.outputs.part0 }}
+          PROPOSAL_PART1: ${{ needs.propose.outputs.part1 }}
+          PROPOSAL_PART2: ${{ needs.propose.outputs.part2 }}
+          PROPOSAL_PART3: ${{ needs.propose.outputs.part3 }}
+          PROPOSAL_PART4: ${{ needs.propose.outputs.part4 }}
+          PROPOSAL_PART5: ${{ needs.propose.outputs.part5 }}
+          PROPOSAL_PART6: ${{ needs.propose.outputs.part6 }}
+          PROPOSAL_PART7: ${{ needs.propose.outputs.part7 }}
+        run: node automation/proposal-transport.mjs unpack "$env:RUNNER_TEMP/forge-gameserver-proposal.json"
       - name: Validate proposal
         run: node automation/game-server-agent.mjs apply
       - name: Compile all native targets with VS 2022
         shell: pwsh
         run: |
-          $msbuild = 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\MSBuild.exe'
-          if (!(Test-Path $msbuild)) { throw 'VS 2022 MSBuild not found' }
-          & $msbuild Core.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal /nologo
-          if ($LASTEXITCODE -ne 0) { throw 'Native compilation failed' }
-          foreach ($dll in @('Core.dll','CoreClient.dll','CoreRedirect.dll')) {
-            if (!(Test-Path "x64/Release/$dll")) { throw "Missing $dll" }
-          }
+          ./automation/build-native.ps1
 
   draft:
-    needs: verify
-    runs-on: ubuntu-latest
+    needs: [propose, verify]
+    runs-on: [self-hosted, Windows, forge-ai]
     timeout-minutes: 15
     permissions:
       contents: write
       pull-requests: write
+      actions: write
     outputs:
       url: ${{ steps.pr.outputs.url }}
       reason: ${{ steps.patch.outputs.reason }}
@@ -128,10 +136,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: actions/download-artifact@v4
-        with:
-          name: forge-gameserver-proposal
-          path: ${{ runner.temp }}
+      - name: Restore checksummed proposal
+        shell: pwsh
+        env:
+          PROPOSAL_DIGEST: ${{ needs.propose.outputs.digest }}
+          PROPOSAL_PART0: ${{ needs.propose.outputs.part0 }}
+          PROPOSAL_PART1: ${{ needs.propose.outputs.part1 }}
+          PROPOSAL_PART2: ${{ needs.propose.outputs.part2 }}
+          PROPOSAL_PART3: ${{ needs.propose.outputs.part3 }}
+          PROPOSAL_PART4: ${{ needs.propose.outputs.part4 }}
+          PROPOSAL_PART5: ${{ needs.propose.outputs.part5 }}
+          PROPOSAL_PART6: ${{ needs.propose.outputs.part6 }}
+          PROPOSAL_PART7: ${{ needs.propose.outputs.part7 }}
+        run: node automation/proposal-transport.mjs unpack "$env:RUNNER_TEMP/forge-gameserver-proposal.json"
       - name: Validate exact anchors and stage native changes
         id: patch
         run: node automation/game-server-agent.mjs apply
@@ -145,7 +162,7 @@ jobs:
           set -euo pipefail
           issue="$ISSUE"
           [[ "$issue" =~ ^[1-9][0-9]*$ ]]
-          branch="forge-ai/native-issue-$issue-$GITHUB_RUN_ID"
+          branch="forge-ai/native-issue-$issue-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git switch -c "$branch"
           git -c user.name="forge-ai" -c user.email="forge-ai@users.noreply.github.com" commit -m "FORGE AI: native game-server patch for issue #$issue"
           git push origin "$branch"
@@ -154,11 +171,12 @@ jobs:
             --body "Related to #$issue. Generated by local Ollama. All three native targets compiled in the verify job. Headless regression boots and review remain required before deployment.")
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Native patch PR: $url"
+          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
 
   report:
     needs: [propose, verify, draft]
     if: always() && (github.event.issue.number || inputs.issue_number) && needs.propose.result != 'skipped'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Windows, forge-ai]
     timeout-minutes: 10
     permissions:
       issues: write
@@ -177,11 +195,11 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$DRAFT" == "success" && -n "$PR_URL" ]]; then
-            message="FORGE native C++ proposal: $PR_URL. All three native targets compiled on hosted Windows. Headless gameplay verification and review remain required."
+            message="FORGE native C++ proposal: $PR_URL. All three native targets compiled. Headless gameplay verification and review remain required."
           elif [[ "$PROPOSE" != "success" ]]; then
             message="FORGE native AI did not produce a patch. Reason: ${PROPOSE_REASON:-Inspect the propose job logs.}"
           elif [[ "$VERIFY" != "success" ]]; then
-            message="FORGE native patch failed hosted compilation or verification. Inspect the verify job; no PR or deployment was made."
+            message="FORGE native patch failed compilation or verification. Inspect the verify job; no PR or deployment was made."
           else
             message="FORGE native patch could not be published. Reason: ${DRAFT_REASON:-Inspect the draft job logs and GitHub Actions PR permissions.}"
           fi
