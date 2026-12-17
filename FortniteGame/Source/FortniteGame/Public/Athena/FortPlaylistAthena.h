@@ -81,6 +81,7 @@ public:
     // The asset lists of ConditionalAssetGroup the runtime options' flags name, in flag order (none before 8.51; Core's
     // name, 21.40 names none, for the lookup 8.51 inlines in LoadCurrentPlaylistData).
     TArray<UFortSharedAssetList*> GetConditionalAssetLists() const;
+    static bool HasGetConditionalAssetLists() { return Member_ConditionalAssetGroup.IsAvailable(); }
     // The package names of the levels the playlist streams in: AdditionalLevels, then the SharedAdditionalLevels of
     // GetConditionalAssetLists (Core's name; 21.40 names none).
     TArray<FString> GetAdditionalLevelPackageNames() const;
