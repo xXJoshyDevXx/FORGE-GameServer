@@ -1796,7 +1796,10 @@ namespace Natives
     // "Unable to start cloud save. Authority=%s, Busy=%s"): the plot, its owner and bCheckin (false: the sidecar's upload,
     // true: its checkin). USidecarSys's meta setter (0x2DF5C40, called by the save for "serialized-at" and the actor
     // counts) adds the file to the sidecar's FileInfoMap as it sets the key.
+    // Gated native function for reading level save records from buffer.
+    // Resolves at runtime via the finder system; older builds use a fallback null pointer.
     inline bool (*ULevelSaveRecord_ReadFromBuffer)(UObject* This, const TArray<uint8_t>& Buffer) = nullptr;
+    inline bool IsLevelSaveRecordReadFromBufferAvailable() { return ULevelSaveRecord_ReadFromBuffer != nullptr; }
     inline void (*UFortLevelSaveComponent_CloudSave)(UObject* This, UObject* Plot, const FUniqueNetIdRepl& UserId, bool bCheckin) = nullptr;
     // 7.10 (CL-4667333): the cloud save reads the plot and its owner from the component and takes only bCheckin:
     // bool (UObject* This, bool bCheckin).
