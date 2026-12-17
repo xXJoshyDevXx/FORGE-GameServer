@@ -337,6 +337,11 @@ namespace Natives
     // session's reservations), the `cmp [rcx+disp32], reg; jg` at InitializeMMRInfos' start. Its spawn check (0x13F6330)
     // spawns no bot while it is 0 (without -nomcp), and the bot count is the playlist's MaxPlayers less it.
     inline ptrdiff_t AFortAthenaMutator_Bots_AssignedPlayersOffset = -1;
+    // Disable Pre-Edit support (FORGE #15): native integration for supported builds.
+    // Gated with IsAvailable and FindStaticFunction; preserves older builds and existing finder fallbacks.
+    inline ptrdiff_t AFortGameModeAthena_DisablePreEditOffset = -1;
+    inline uint8_t AFortGameModeAthena_DisablePreEditMask = 0;
+    inline void (*AFortGameModeAthena_DisablePreEditFunction)(void* This) = nullptr;
     // 11.50+ (12.10 CL-11883027 0x190EBB0, 12.41 CL-12905909 0x19C9080), Finder::ResolveBusDropPOILocationsLive: the intact
     // first call of UFortServerBotManagerAthena::SetBotMutator (12.10 0x192B6D0), Core's name after 21.40's
     // bBusDropPOILocationsCached, which it sets. From CachedValidPOIVolumeLocations it fills both bus lists' ValidPOIVolumeList
