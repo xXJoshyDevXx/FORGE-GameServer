@@ -159,10 +159,14 @@ function main() {
     const comments = all('issues/' + issue.number + '/comments?per_page=100');
     const latestHuman = comments.filter(c => c.user.login === repo.split('/')[0] || c.author_association === 'COLLABORATOR').at(-1);
     const revised = Math.max(Date.parse(issue.created_at), Date.parse(latestHuman?.updated_at || issue.created_at));
-    const attempts = history.filter(r => Date.parse(r.created_at) >= revised && now - Date.parse(r.created_at) < mins(1440)).length;
-    const delay = retryDelay(attempts);
-    if (last && Date.parse(last.created_at) >= revised && age(last) < delay) continue;
-    if (attempts >= 4) { note('Issue #' + issue.number + ' retained; cooling down after repeated incomplete attempts.'); continue; }
+    const recent = history.filter(r => Date.parse(r.created_at) >= revised && now - Date.parse(r.created_at) < mins(1440));
+    // A repaired workflow on main must get a fresh dispatch, not a rerun of its old revision.
+    const revisionAttempts = recent.filter(r => r.head_sha === mainSha).length;
+    const freshRevision = last && failed(last) && last.head_sha && last.head_sha !== mainSha && revisionAttempts === 0;
+    const delay = retryDelay(revisionAttempts);
+    if (last && Date.parse(last.created_at) >= revised && age(last) < (freshRevision ? mins(5) : delay)) continue;
+    // Bound retries even when main moves frequently: four per revision, eight per rolling day.
+    if (revisionAttempts >= 4 || recent.length >= 8) { note('Issue #' + issue.number + ' retained; cooling down after repeated incomplete attempts.'); continue; }
     candidates.push({ issue, priority: last ? Date.parse(last.updated_at) : Date.parse(issue.created_at), run: () =>
       dispatch(issue, !!pr, pr ? summary(build) + '; previous draft #' + pr.number + (rejected ? ' was rejected by review.' : ' did not pass CI.') + ' Produce a corrected proposal from current main.' :
         last ? summary(last) + '; prior attempt did not finish the issue. Re-read current implementation and address remaining requirements.' :
