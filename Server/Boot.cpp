@@ -255,6 +255,11 @@ static uint32_t* FindOpenSslCapabilityVector()
                     continue;
                 }
                 const uintptr_t Vector = NameLea + Offset + 7 + *reinterpret_cast<const int32_t*>(Code + Offset + 3);
+                // Ensure Vector is within the image bounds before dereferencing or checking readability.
+                if (Vector < Finder::ImageBase() || Vector >= Finder::ImageBase() + Window)
+                {
+                    continue;
+                }
                 for (uintptr_t Operand = 1; Operand + 4 <= Window; ++Operand)
                 {
                     if ((Code[Operand - 1] & 0xC7) == 0x05
