@@ -1064,4 +1064,8 @@ namespace Finder
     // component to the AI mutator before AFortGameState's own (see FManagedCharacterMovementSites). False on builds
     // without them (before 6.20).
     bool ResolveManagedCharacterMovementLive(void** GameStateVTable, FManagedCharacterMovementSites& OutSites);
+    // From 6.00: ABuildingFoundation::SelectAndSetupMyBuildingLevel and the bTransformSet and bPostUpdateCalled bits, off
+    // the foundation's PostUpdate (its vtable's ABuildingSMActor::PostUpdate slot), which tests the first where it reads
+    // DynamicFoundationType and sets the second last. False on builds without dynamic foundations.
+    bool ResolveBuildingFoundationLive(void** FoundationVTable, ptrdiff_t DynamicFoundationTypeOffset);
 }
