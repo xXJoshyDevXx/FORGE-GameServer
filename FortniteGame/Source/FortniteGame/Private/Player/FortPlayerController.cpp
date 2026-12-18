@@ -740,7 +740,7 @@ void AFortPlayerController::Possess(APawn* InPawn)
     if (PossessedPlayerPawn && !bDisguisePossess && Natives::UFortGlobals_ApplyHeroEffectsAndAbilitiesCampaignOnly && AFortGameModeAthena::GetCurrent(this))
     {
         static UClass* const PlayerStateInterfaceClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
-        UObject* const PlayerStateObject = reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState));
+        UObject* const PlayerStateObject = Cast<UObject>(PlayerState);
         void* const PlayerStateInterface = PlayerStateInterfaceClass && PlayerStateObject ? Natives::UObject_GetInterfaceAddress(PlayerStateObject, PlayerStateInterfaceClass) : nullptr;
         UFortGlobals::InitializePlayerGameplayAbilities(static_cast<IAbilitySystemInterface*>(PlayerStateInterface));
     }
