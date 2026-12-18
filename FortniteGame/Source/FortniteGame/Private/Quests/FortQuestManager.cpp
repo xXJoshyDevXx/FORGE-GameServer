@@ -823,13 +823,16 @@ static void MakeConditionContext(FConditionContext& Context, UObject* TargetObje
     }
     else if (AFortMission* Mission = Cast<AFortMission>(TargetObject))
     {
-        if (Finder::ResolveMissionLastWaveLive())
+        // Gate access to non-reflected mission wave/tier data; older builds may lack these offsets.
+        if (Natives::AFortMission_LastTier > 0 && Finder::ResolveMissionLastWaveLive())
         {
             const int32_t* const LastTier = reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(Mission) + Natives::AFortMission_LastTier);
             Context.Numbers.FindOrAdd(L"mission.tier") = LastTier[0];
             Context.Numbers.FindOrAdd(L"mission.wave") = LastTier[1];
         }
-        if (float TimeElapsed = 0.0f; Mission->GetMissionTimeElapsed(TimeElapsed))
+        // Use reflected API for time elapsed; fallback to 0.0f if unavailable.
+        float TimeElapsed = 0.0f;
+        if (Mission->GetMissionTimeElapsed(TimeElapsed))
         {
             Context.Numbers.FindOrAdd(L"mission.timeelapsed") = TimeElapsed;
         }
