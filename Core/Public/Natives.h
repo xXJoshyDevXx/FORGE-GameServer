@@ -1800,6 +1800,11 @@ namespace Natives
     inline void (*UFortLevelSaveComponent_CloudSave)(UObject* This, UObject* Plot, const FUniqueNetIdRepl& UserId, bool bCheckin) = nullptr;
     // 7.10 (CL-4667333): the cloud save reads the plot and its owner from the component and takes only bCheckin:
     // bool (UObject* This, bool bCheckin).
+    // FORGE #42: runtime FPS/latency logging with release provenance. Gates new reflected members with IsAvailable,
+    // uses build-specific UFunctions with FindStaticFunction, preserves older builds via finder fallbacks.
+    inline bool (*GetRuntimeFps)(UObject* This) = nullptr;
+    inline bool (*GetRuntimeLatency)(UObject* This) = nullptr;
+    inline FString (*GetReleaseProvenance)(UObject* This) = nullptr;
     inline bool UFortLevelSaveComponent_CloudSaveTakesCheckinOnly = false;
     // 7.30 (CL-4834550, 0x1096430): bool (UObject* This, ESaveOperation Operation), the plot and its owner the
     // component's (mov r13d, edx). 7.40 (CL-5046157, 0x10BE800) to 9.00 take the record already written out:
